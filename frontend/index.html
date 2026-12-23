@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CineBook — Movie Ticket Booking</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#movies" data-nav="movies" aria-label="CineBook home">
+          <svg class="brand-mark" viewBox="0 0 28 20" width="28" height="20" aria-hidden="true">
+            <path
+              d="M2 3.5A1.5 1.5 0 0 1 3.5 2h21A1.5 1.5 0 0 1 26 3.5V7a3 3 0 0 0 0 6v3.5a1.5 1.5 0 0 1-1.5 1.5h-21A1.5 1.5 0 0 1 2 16.5V13a3 3 0 0 0 0-6V3.5Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            />
+            <line
+              x1="10"
+              y1="3"
+              x2="10"
+              y2="17"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-dasharray="2.5 2.5"
+            />
+          </svg>
+          <span class="brand-name">CineBook</span>
+        </a>
+
+        <nav class="main-nav" aria-label="Primary">
+          <button type="button" class="nav-tab is-active" data-tab="movies">Movies</button>
+          <button type="button" class="nav-tab" data-tab="bookings">My bookings</button>
+          <button type="button" class="nav-tab" data-tab="admin">Manage</button>
+        </nav>
+
+        <div class="db-pill" id="db-status" role="status" aria-live="polite">Checking database...</div>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+      <!-- Movies View -->
+      <section id="view-movies" class="view">
+        <div class="hero-strip">
+          <div class="hero-copy">
+            <h1>Book your seat before the show</h1>
+            <p class="hero-sub">Pick a film, choose a showtime, and confirm seats directly in MongoDB.</p>
+          </div>
+          <form class="search-form" id="search-form" role="search">
+            <label for="search-input" class="sr-only">Search movies</label>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search titles or plot..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary">Search</button>
+          </form>
+        </div>
+
+        <div class="filter-bar">
+          <div class="filter-group" id="genre-filters" aria-label="Filter by genre"></div>
+          <div class="filter-select-wrap">
+            <label for="language-filter" class="filter-label">Language</label>
+            <select id="language-filter" class="select-input">
+              <option value="">All languages</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="movie-grid" class="movie-grid" aria-live="polite"></div>
+        <p id="movies-empty" class="empty-state" hidden>No movies match your filter. Try clearing search or filters.</p>
+      </section>
+
+      <!-- Booking View (Seat Map & Checkout) -->
+      <section id="view-booking" class="view" hidden>
+        <button type="button" class="btn btn-ghost back-btn" id="back-to-movies">Back to movies</button>
+
+        <div id="booking-header" class="booking-header"></div>
+
+        <div class="booking-layout">
+          <div class="booking-panel">
+            <div class="panel-block">
+              <h2>Select a showtime</h2>
+              <div id="showtime-list" class="showtime-list"></div>
+            </div>
+
+            <div class="panel-block" id="seat-section" hidden>
+              <div class="seat-section-head">
+                <h2>Choose seats</h2>
+                <div class="seat-legend" aria-label="Seat status legend">
+                  <span class="legend-item"><span class="legend-box is-free"></span>Available</span>
+                  <span class="legend-item"><span class="legend-box is-selected"></span>Selected</span>
+                  <span class="legend-item"><span class="legend-box is-booked"></span>Booked</span>
+                </div>
+              </div>
+
+              <div class="screen-indicator" aria-hidden="true">Screen this way</div>
+              <div id="seat-grid" class="seat-grid" role="group" aria-label="Theater seating map"></div>
+            </div>
+          </div>
+
+          <aside class="summary-panel" aria-label="Booking summary">
+            <h2>Ticket summary</h2>
+            <dl class="summary-list" id="booking-summary">
+              <div class="summary-row">
+                <dt>Showtime</dt>
+                <dd id="sum-showtime">Select a slot</dd>
+              </div>
+              <div class="summary-row">
+                <dt>Seats</dt>
+                <dd id="sum-seats">None selected</dd>
+              </div>
+              <div class="summary-row">
+                <dt>Price per seat</dt>
+                <dd id="sum-price">—</dd>
+              </div>
+              <div class="summary-row summary-total">
+                <dt>Total</dt>
+                <dd id="sum-total">₹0</dd>
+              </div>
+            </dl>
+
+            <form id="checkout-form" class="stack-form">
+              <div class="field">
+                <label for="customer-name">Full name</label>
+                <input id="customer-name" name="customer_name" type="text" required minlength="2" maxlength="80" placeholder="Asha Verma" />
+              </div>
+              <div class="field">
+                <label for="customer-email">Email address</label>
+                <input id="customer-email" name="customer_email" type="email" required maxlength="120" placeholder="asha@example.com" />
+              </div>
+              <button type="submit" id="confirm-booking-btn" class="btn btn-primary btn-full" disabled>
+                Confirm booking
+              </button>
+            </form>
+            <p class="form-note">Server recalculates total price and reserves seats atomically. Max 10 seats per booking.</p>
+          </aside>
+        </div>
+
+        <div id="confirmation-card" class="confirmation-card" hidden></div>
+      </section>
+
+      <!-- My Bookings View -->
+      <section id="view-bookings" class="view" hidden>
+        <div class="section-head">
+          <h1>Find your bookings</h1>
+          <p class="section-sub">Look up a ticket by booking code or retrieve all bookings for your email.</p>
+        </div>
+
+        <div class="lookup-grid">
+          <form id="lookup-code-form" class="panel-card stack-form">
+            <h2>By booking code</h2>
+            <div class="field">
+              <label for="lookup-code-input">Booking code</label>
+              <input id="lookup-code-input" type="text" required placeholder="CB-7K2M9Q4X" />
+            </div>
+            <button type="submit" class="btn btn-primary">Find ticket</button>
+          </form>
+
+          <form id="lookup-email-form" class="panel-card stack-form">
+            <h2>By email address</h2>
+            <div class="field">
+              <label for="lookup-email-input">Email address</label>
+              <input id="lookup-email-input" type="email" required placeholder="asha@example.com" />
+            </div>
+            <button type="submit" class="btn btn-secondary">List bookings</button>
+          </form>
+        </div>
+
+        <div id="bookings-results" class="bookings-results" aria-live="polite"></div>
+      </section>
+
+      <!-- Admin Management View -->
+      <section id="view-admin" class="view" hidden>
+        <div class="section-head">
+          <h1>Manage catalog &amp; bookings</h1>
+          <p class="section-sub">Add movies, schedule showtimes, and inspect live MongoDB sales figures.</p>
+        </div>
+
+        <form id="admin-auth-form" class="panel-card admin-auth-card">
+          <div class="field">
+            <label for="admin-key-input">Admin API key</label>
+            <input id="admin-key-input" type="password" required placeholder="Enter ADMIN_API_KEY" autocomplete="off" />
+          </div>
+          <button type="submit" class="btn btn-primary">Unlock dashboard</button>
+          <p class="form-note">Stored only in this browser tab session. Set <code>ADMIN_API_KEY</code> on the backend.</p>
+        </form>
+
+        <div id="admin-dashboard" hidden>
+          <div class="admin-toolbar">
+            <span class="admin-unlocked-label">Admin session active</span>
+            <div class="admin-toolbar-actions">
+              <button type="button" class="btn btn-secondary" id="admin-refresh-btn">Refresh</button>
+              <button type="button" class="btn btn-ghost" id="admin-lock-btn">Lock</button>
+            </div>
+          </div>
+
+          <div id="admin-stats" class="stats-grid"></div>
+
+          <div class="admin-forms-grid">
+            <form id="add-movie-form" class="panel-card stack-form">
+              <h2>Add movie</h2>
+              <div class="field">
+                <label for="m-title">Title</label>
+                <input id="m-title" required maxlength="120" placeholder="Solaris Returns" />
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="m-genre">Genre</label>
+                  <input id="m-genre" required maxlength="40" placeholder="Sci-Fi" />
+                </div>
+                <div class="field">
+                  <label for="m-language">Language</label>
+                  <input id="m-language" required maxlength="40" placeholder="English" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="m-duration">Duration (mins)</label>
+                  <input id="m-duration" type="number" required min="30" max="360" value="130" />
+                </div>
+                <div class="field">
+                  <label for="m-rating">Rating (0–10)</label>
+                  <input id="m-rating" type="number" step="0.1" min="0" max="10" value="8.0" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="m-cert">Certificate</label>
+                  <select id="m-cert">
+                    <option value="U">U</option>
+                    <option value="UA" selected>UA</option>
+                    <option value="A">A</option>
+                    <option value="PG">PG</option>
+                    <option value="PG-13">PG-13</option>
+                    <option value="R">R</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="m-color">Poster accent</label>
+                  <input id="m-color" type="color" value="#b45309" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="m-poster-url">Poster URL (optional)</label>
+                <input id="m-poster-url" type="url" maxlength="400" placeholder="https://..." />
+              </div>
+              <div class="field">
+                <label for="m-synopsis">Synopsis</label>
+                <textarea id="m-synopsis" rows="3" required maxlength="600" placeholder="Short description of the film."></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary">Add movie</button>
+            </form>
+
+            <form id="add-showtime-form" class="panel-card stack-form">
+              <h2>Add showtime</h2>
+              <div class="field">
+                <label for="s-movie">Movie</label>
+                <select id="s-movie" required></select>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="s-screen">Screen</label>
+                  <input id="s-screen" required maxlength="40" value="Audi 1" />
+                </div>
+                <div class="field">
+                  <label for="s-format">Format</label>
+                  <select id="s-format">
+                    <option value="2D">2D</option>
+                    <option value="3D">3D</option>
+                    <option value="IMAX">IMAX</option>
+                    <option value="4DX">4DX</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="s-starts">Date and time</label>
+                  <input id="s-starts" type="datetime-local" required />
+                </div>
+                <div class="field">
+                  <label for="s-price">Price (₹)</label>
+                  <input id="s-price" type="number" step="1" min="1" max="10000" required value="260" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="s-rows">Seat rows (2–12)</label>
+                  <input id="s-rows" type="number" min="2" max="12" value="6" required />
+                </div>
+                <div class="field">
+                  <label for="s-cols">Seats per row (4–16)</label>
+                  <input id="s-cols" type="number" min="4" max="16" value="8" required />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">Schedule showtime</button>
+            </form>
+          </div>
+
+          <div class="admin-tables">
+            <div class="panel-card">
+              <h2>Movies</h2>
+              <div class="table-wrap" id="admin-movies-table"></div>
+            </div>
+            <div class="panel-card">
+              <h2>Showtimes</h2>
+              <div class="table-wrap" id="admin-showtimes-table"></div>
+            </div>
+            <div class="panel-card">
+              <h2>Recent bookings</h2>
+              <div class="table-wrap" id="admin-bookings-table"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>CineBook 3-Tier Demo</span>
+        <span>Nginx / FastAPI / MongoDB</span>
+      </div>
+    </footer>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>

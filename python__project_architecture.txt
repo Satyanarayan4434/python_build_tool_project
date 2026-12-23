@@ -1,0 +1,40 @@
+CineBook — 3-Tier Python Web Application Architecture
+======================================================
+
+Tier 1: Presentation Tier (frontend/)
+  - Static HTML5, CSS3, and vanilla ES6 JavaScript SPA
+  - Served by Nginx (nginx:1.27-alpine) in container deployment
+  - Reverse-proxies /api/* requests to Tier 2 (http://api:8000)
+  - Also bundled into the Python wheel via Hatchling force-include
+    so `cinebook` can run standalone with SERVE_FRONTEND=1
+
+        |  HTTP/JSON (/api/*)
+        v
+
+Tier 2: Application Tier (src/cinebook/)
+  - FastAPI REST API served by Uvicorn (ASGI)
+  - Pydantic v2 request validation and server-side price calculation
+  - Env-based config (config.py), PyMongo client & index setup (db.py)
+  - Admin endpoints protected by X-Admin-Key (hmac.compare_digest)
+  - Atomic seat reservation & compensating rollback in bookings
+  - Health probes: /api/health (liveness), /api/ready (MongoDB ping)
+  - Packaged as PEP 517 wheel/sdist via pyproject.toml + Hatchling
+
+        |  PyMongo (MONGO_URI / MONGO_DB)
+        v
+
+Tier 3: Data Tier (MongoDB 7)
+  - Collections:
+      movies     -> unique index on (slug), index on (genre, language)
+      showtimes  -> index on (movie_id, starts_at), atomic booked_seats[]
+      bookings   -> unique index on (booking_code), index on (customer_email, showtime_id)
+  - Persistent volume `mongo_data` in docker-compose.yml
+
+Build & Deployment Tool Flow
+----------------------------
+  pyproject.toml + uv.lock
+        -> uv sync --extra dev          (reproducible environment)
+        -> uv run ruff check src tests  (lint)
+        -> uv run pytest -v             (mongomock locally, mongo:7 in CI)
+        -> uv run python -m build       (PEP 517 wheel + sdist in dist/)
+        -> docker compose up --build    (3-tier Nginx -> FastAPI -> MongoDB)

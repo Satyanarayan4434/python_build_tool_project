@@ -1,0 +1,51 @@
+name: CI Build & Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      TEST_MONGO_URI: mongodb://127.0.0.1:27017
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --extra dev --frozen
+
+      - name: Lint
+        run: uv run ruff check src tests
+
+      - name: Run tests against live MongoDB
+        run: uv run pytest -v
+
+      - name: Build wheel and sdist
+        run: uv run python -m build
+
+      - name: Smoke-test built wheel in isolated venv
+        run: |
+          uv venv /tmp/smoke-venv
+          uv pip install --python /tmp/smoke-venv/bin/python dist/*.whl
+          /tmp/smoke-venv/bin/python -c "from pathlib import Path; import cinebook; from cinebook.app import create_app, _resolve_frontend_dir; assert create_app().title == 'CineBook API'; assert (_resolve_frontend_dir() / 'index.html').is_file()"
+          test -x /tmp/smoke-venv/bin/cinebook
+          test -x /tmp/smoke-venv/bin/cinebook-seed

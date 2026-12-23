@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cinebook"
+version = "0.1.0"
+description = "3-tier movie ticket booking management web app built with FastAPI, PyMongo, and Nginx."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.30,<1.0",
+    "pymongo>=4.9,<5.0",
+    "pydantic>=2.7,<3.0",
+    "python-dotenv>=1.0,<2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3,<9.0",
+    "httpx>=0.27,<1.0",
+    "mongomock>=4.3,<5.0",
+    "ruff>=0.7,<1.0",
+    "build>=1.2,<2.0",
+]
+
+[project.scripts]
+cinebook = "cinebook.__main__:main"
+cinebook-seed = "cinebook.seed:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cinebook"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"frontend/index.html" = "cinebook/static/index.html"
+"frontend/styles.css" = "cinebook/static/styles.css"
+"frontend/app.js" = "cinebook/static/app.js"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/cinebook",
+    "frontend",
+    "tests",
+    "README.md",
+    "pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --tb=short"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B008"]
