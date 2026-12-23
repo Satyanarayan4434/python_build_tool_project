@@ -3,8 +3,9 @@ CineBook — 3-Tier Python Web Application Architecture
 
 Tier 1: Presentation Tier (frontend/)
   - Static HTML5, CSS3, and vanilla ES6 JavaScript SPA
-  - Served by Nginx (nginx:1.27-alpine) in container deployment
-  - Reverse-proxies /api/* requests to Tier 2 (http://api:8000)
+  - Served by unprivileged Nginx (nginxinc/nginx-unprivileged:1.27-alpine, UID 101, port 8080)
+  - Reverse-proxies /api/* to ${API_UPSTREAM} (envsubst template)
+  - Lightweight /healthz probe endpoint for Docker and Kubernetes
   - Also bundled into the Python wheel via Hatchling force-include
     so `cinebook` can run standalone with SERVE_FRONTEND=1
 
@@ -13,12 +14,13 @@ Tier 1: Presentation Tier (frontend/)
 
 Tier 2: Application Tier (src/cinebook/)
   - FastAPI REST API served by Uvicorn (ASGI)
+  - Multi-stage Docker image built from uv.lock + PEP 517 wheel (numeric UID 10001)
   - Pydantic v2 request validation and server-side price calculation
   - Env-based config (config.py), PyMongo client & index setup (db.py)
   - Admin endpoints protected by X-Admin-Key (hmac.compare_digest)
   - Atomic seat reservation & compensating rollback in bookings
+  - Concurrency-safe idempotent seeding (`cinebook-seed` / K8s Job)
   - Health probes: /api/health (liveness), /api/ready (MongoDB ping)
-  - Packaged as PEP 517 wheel/sdist via pyproject.toml + Hatchling
 
         |  PyMongo (MONGO_URI / MONGO_DB)
         v
@@ -28,13 +30,20 @@ Tier 3: Data Tier (MongoDB 7)
       movies     -> unique index on (slug), index on (genre, language)
       showtimes  -> index on (movie_id, starts_at), atomic booked_seats[]
       bookings   -> unique index on (booking_code), index on (customer_email, showtime_id)
-  - Persistent volume `mongo_data` in docker-compose.yml
+  - Persistent volume `mongo_data` (Docker) / StatefulSet 2Gi PVC (Kubernetes)
 
-Build & Deployment Tool Flow
-----------------------------
+Network Isolation
+-----------------
+  Docker Compose: frontend (web <-> api), backend (api <-> mongo)
+  Kubernetes:     NetworkPolicy (web -> api:8000, api/seed -> mongo:27017)
+
+CI/CD, Docker & Kubernetes Flow
+-------------------------------
   pyproject.toml + uv.lock
-        -> uv sync --extra dev          (reproducible environment)
-        -> uv run ruff check src tests  (lint)
-        -> uv run pytest -v             (mongomock locally, mongo:7 in CI)
-        -> uv run python -m build       (PEP 517 wheel + sdist in dist/)
-        -> docker compose up --build    (3-tier Nginx -> FastAPI -> MongoDB)
+        -> CI verify: ruff, pytest (mongo:7), node --check, python -m build, wheel smoke
+        -> CI containers-and-k8s: compose config + live 3-tier smoke + kustomize/kubeconform
+        -> CD publish (main / v* tags / manual): build & push GHCR images
+              ghcr.io/<owner>/cinebook-api
+              ghcr.io/<owner>/cinebook-web
+        -> Deploy: docker compose up --build -d --wait   (local)
+                   kubectl apply -k k8s/ + seed-job.yaml  (Kubernetes)

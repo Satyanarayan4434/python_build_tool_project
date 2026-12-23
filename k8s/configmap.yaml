@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cinebook-config
+  namespace: cinebook
+  labels:
+    app.kubernetes.io/part-of: cinebook
+data:
+  MONGO_DB: "cinebook"
+  CORS_ORIGINS: "http://cinebook.local,http://localhost:8080"
+  SERVE_FRONTEND: "0"
+  AUTO_SEED: "0"
+  HOST: "0.0.0.0"
+  PORT: "8000"
+  API_UPSTREAM: "http://cinebook-api:8000"

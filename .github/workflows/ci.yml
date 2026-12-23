@@ -1,9 +1,18 @@
-name: CI Build & Test
+name: CI/CD Pipeline
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   verify:
@@ -30,14 +39,19 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Install Python and dependencies
+      - name: Install dependencies from lockfile
         run: uv sync --extra dev --frozen
 
-      - name: Lint
-        run: uv run ruff check src tests
+      - name: Lint and format check
+        run: |
+          uv run ruff check src tests
+          uv run ruff format --check src tests
 
       - name: Run tests against live MongoDB
         run: uv run pytest -v
+
+      - name: Check frontend JS syntax
+        run: node --check frontend/app.js
 
       - name: Build wheel and sdist
         run: uv run python -m build
@@ -46,6 +60,111 @@ jobs:
         run: |
           uv venv /tmp/smoke-venv
           uv pip install --python /tmp/smoke-venv/bin/python dist/*.whl
-          /tmp/smoke-venv/bin/python -c "from pathlib import Path; import cinebook; from cinebook.app import create_app, _resolve_frontend_dir; assert create_app().title == 'CineBook API'; assert (_resolve_frontend_dir() / 'index.html').is_file()"
+          /tmp/smoke-venv/bin/python -c "from cinebook.app import create_app, _resolve_frontend_dir; assert create_app().title == 'CineBook API'; assert (_resolve_frontend_dir() / 'index.html').is_file()"
           test -x /tmp/smoke-venv/bin/cinebook
           test -x /tmp/smoke-venv/bin/cinebook-seed
+
+  containers-and-k8s:
+    needs: verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose config
+        run: docker compose config --quiet
+
+      - name: Boot 3-tier Compose stack and smoke-test
+        run: |
+          docker compose up --build -d --wait
+          curl -fsS http://127.0.0.1:8080/healthz
+          curl -fsS http://127.0.0.1:8080/api/health
+          curl -fsS http://127.0.0.1:8080/api/ready
+          python3 -c "import json, urllib.request; data = json.load(urllib.request.urlopen('http://127.0.0.1:8080/api/movies')); assert len(data['movies']) == 6, data"
+          curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/api/admin/overview | grep -q "^401$"
+
+      - name: Show Compose logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose down -v
+
+      - name: Validate Kubernetes manifests
+        run: |
+          curl -sSLo /tmp/kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          tar -xzf /tmp/kubeconform.tar.gz -C /tmp kubeconform
+          kubectl kustomize k8s | /tmp/kubeconform -strict -summary
+          /tmp/kubeconform -strict -summary k8s/seed-job.yaml k8s/secret.example.yaml
+
+  publish:
+    needs: [verify, containers-and-k8s]
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lowercase repository owner for GHCR tags
+        id: owner
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: echo "name=$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Metadata for API image
+        id: meta-api
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ steps.owner.outputs.name }}/cinebook-api
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha
+
+      - name: Build and push API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: ${{ steps.meta-api.outputs.tags }}
+          labels: ${{ steps.meta-api.outputs.labels }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+      - name: Metadata for Web image
+        id: meta-web
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ steps.owner.outputs.name }}/cinebook-web
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha
+
+      - name: Build and push Web image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: frontend/Dockerfile
+          push: true
+          tags: ${{ steps.meta-web.outputs.tags }}
+          labels: ${{ steps.meta-web.outputs.labels }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max

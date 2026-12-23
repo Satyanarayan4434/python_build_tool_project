@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pymongo.database import Database
+from pymongo.errors import DuplicateKeyError
 
 from cinebook.config import Settings
 from cinebook.db import create_mongo_client, ensure_indexes, make_slug, to_utc_iso, utc_now
@@ -128,26 +129,34 @@ def seed_database(db: Database[dict[str, Any]]) -> dict[str, int]:
             movie_id = existing["_id"]
         else:
             doc = {**sample, "slug": slug, "created_at": to_utc_iso(utc_now())}
-            movie_id = db.movies.insert_one(doc).inserted_id
-            movies_added += 1
+            try:
+                movie_id = db.movies.insert_one(doc).inserted_id
+                movies_added += 1
+            except DuplicateKeyError:
+                existing = db.movies.find_one({"slug": slug})
+                if existing is None:
+                    raise
+                movie_id = existing["_id"]
 
         if db.showtimes.count_documents({"movie_id": movie_id}) == 0:
             picked_slots = SHOWTIME_SLOTS[idx % 2 : idx % 2 + 3]
             for day_offset, hour, minute, screen, fmt, price, rows, cols, prebooked in picked_slots:
-                db.showtimes.insert_one(
+                starts_at = _slot_time(day_offset, hour, minute)
+                result = db.showtimes.update_one(
+                    {"movie_id": movie_id, "screen": screen, "format": fmt, "starts_at": starts_at},
                     {
-                        "movie_id": movie_id,
-                        "screen": screen,
-                        "format": fmt,
-                        "starts_at": _slot_time(day_offset, hour, minute),
-                        "price": price,
-                        "rows": rows,
-                        "cols": cols,
-                        "booked_seats": list(prebooked),
-                        "created_at": to_utc_iso(utc_now()),
-                    }
+                        "$setOnInsert": {
+                            "price": price,
+                            "rows": rows,
+                            "cols": cols,
+                            "booked_seats": list(prebooked),
+                            "created_at": to_utc_iso(utc_now()),
+                        }
+                    },
+                    upsert=True,
                 )
-                showtimes_added += 1
+                if result.upserted_id is not None:
+                    showtimes_added += 1
 
     return {"movies_added": movies_added, "showtimes_added": showtimes_added}
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 from pymongo.database import Database
+from pymongo.errors import DuplicateKeyError
 
 from cinebook.app import create_app
 from cinebook.config import Settings
@@ -47,6 +48,30 @@ def test_seed_is_idempotent(db: Database[dict[str, Any]]) -> None:
     assert first["showtimes_added"] == 18
     assert second["movies_added"] == 0
     assert second["showtimes_added"] == 0
+
+
+def test_seed_handles_concurrent_duplicate_movie(
+    db: Database[dict[str, Any]], monkeypatch: Any
+) -> None:
+    seed_database(db)
+    real_insert = db.movies.insert_one
+    raised = False
+
+    def race_once(doc: dict[str, Any]) -> Any:
+        nonlocal raised
+        if not raised:
+            raised = True
+            real_insert(doc)
+            raise DuplicateKeyError("simulated concurrent insert")
+        return real_insert(doc)
+
+    db.movies.delete_many({})
+    db.showtimes.delete_many({})
+    monkeypatch.setattr(db.movies, "insert_one", race_once)
+    result = seed_database(db)
+    assert result["movies_added"] == 5
+    assert db.movies.count_documents({}) == 6
+    assert db.showtimes.count_documents({}) == 18
 
 
 def test_list_and_filter_movies(client: TestClient) -> None:

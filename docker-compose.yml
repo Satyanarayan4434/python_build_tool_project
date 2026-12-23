@@ -1,10 +1,12 @@
 services:
-  # Tier 3: Data Tier (MongoDB)
+  # Tier 3: Data Tier (MongoDB) — isolated on backend network only
   mongo:
     image: mongo:7
     restart: unless-stopped
     volumes:
       - mongo_data:/data/db
+    networks:
+      - backend
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 10s
@@ -27,6 +29,9 @@ services:
       AUTO_SEED: ${AUTO_SEED:-1}
       HOST: 0.0.0.0
       PORT: "8000"
+    networks:
+      - frontend
+      - backend
     depends_on:
       mongo:
         condition: service_healthy
@@ -37,17 +42,31 @@ services:
       retries: 5
       start_period: 10s
 
-  # Tier 1: Presentation Tier (Nginx static SPA + reverse proxy)
+  # Tier 1: Presentation Tier (unprivileged Nginx SPA + reverse proxy)
   web:
     build:
       context: ./frontend
       dockerfile: Dockerfile
     restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://api:8000
     ports:
-      - "8080:80"
+      - "8080:8080"
+    networks:
+      - frontend
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+networks:
+  frontend:
+  backend:
 
 volumes:
   mongo_data:
